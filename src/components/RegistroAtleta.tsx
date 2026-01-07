@@ -10,6 +10,7 @@ import { formatarTelefone } from "@/context/functions/formatarTelefone";
 import { useCapsLock } from "@/context/hooks/use-caps-look";
 import CapsLock from "./Alerts/CapsLock";
 import { ButtonCancelar } from "./Buttons/ButtonCancelar";
+import { AuthService } from "@/services/authService";
 
 const PasswordStrengthIndicator = ({ password = '' }: { password?: string }) => {
   const evaluatePassword = () => {
@@ -85,43 +86,56 @@ export const RegistroAtleta = ({ className }: { className?: string }) => {
 
   const handleSubmit = async (values: any) => {
     try {
-      setLoading(true);
-      if (values.senha !== values.confirmPassword) {
-        message.error("As senhas não coincidem.", 5);
+        setLoading(true);
+        
+        // Validação de senha
+        if (!AuthService.validatePasswordMatch(values.senha, values.confirmPassword)) {
+            message.error("As senhas não coincidem.", 5);
+            setLoading(false);
+            return;
+        }
+
+        // Criar usuário no Firebase e sincronizar com Cloud Function
+        const authResult = await AuthService.createUserWithProfile({
+            email: values.email,
+            senha: values.senha,
+            nome: values.nome,
+            role: "ATLETA"
+        });
+
+        // Enviar os dados para o backend Spring Boot (Postgres)
+        const response = await createAtleta({
+            id: authResult.postgresUuid, // UUID sincronizado
+            nome: values.nome,
+            email: values.email,
+            telefone: values.telefone,
+            senha: values.senha,
+        });
+
         setLoading(false);
-        return;
-      }
 
-      const response = await createAtleta({
-        nome: values.nome,
-        email: values.email,
-        telefone: values.telefone,
-        senha: values.senha,
-      });
-      setLoading(false);
+        if (response) {
+            message.success("Conta criada com sucesso!", 5);
+            router.push(`/confirmar-email?email=${values.email}`);
+        } else {
+            message.error("Erro ao registrar dados no servidor. Tente novamente.", 5);
+        }
 
-      if (response) {
-        message.success("Conta criada com sucesso!", 5);
-        router.push(`/confirmar-email?email=${values.email}`);
-      } else {
-        message.error("Erro ao criar conta. Tente novamente.", 5);
-      }
     } catch (error: unknown) {
-      setLoading(false);
-      console.error("Erro ao criar conta:", error);
+        setLoading(false);
+        console.error("Erro no fluxo de registro:", error);
 
-      const apiError = error as { code?: string; message?: string };
+        const apiError = error as { code?: string; message?: string };
+        message.error(
+            apiError.message || "Erro ao criar conta. Verifique os dados e tente novamente.",
+            5
+        );
 
-      message.error(
-        apiError.message || "Erro ao criar conta. Tente novamente.",
-        5
-      );
-
-      if (apiError.code === "EXTERNAL_ACCOUNT_EXISTS") {
-        setTimeout(() => {
-          router.push('/ativacao-conta');
-        }, 2000);
-      }
+        if (apiError.code === "EXTERNAL_ACCOUNT_EXISTS") {
+            setTimeout(() => {
+                router.push('/ativacao-conta');
+            }, 2000);
+        }
     }
   };
 

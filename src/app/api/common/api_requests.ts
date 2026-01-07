@@ -1,5 +1,6 @@
-import axios, { AxiosRequestConfig, AxiosResponse } from "axios";
+import axios, { AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from "axios";
 import { signOut, getSession } from 'next-auth/react';
+import { auth } from "@/config/firebase"; 
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL;
 
@@ -39,11 +40,18 @@ export const api = axios.create({
   },
 });
 
-api.interceptors.request.use(async (config) => {
-  const session = await getSession();
+api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
+  let token: string | null | undefined = null;
 
-  if (session?.user?.accessToken) {
-    config.headers.Authorization = `Bearer ${session.user.accessToken}`;
+  if (auth.currentUser) {
+    token = await auth.currentUser.getIdToken();
+  } else {
+    const session = await getSession();
+    token = session?.user?.accessToken;
+  }
+
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
   }
 
   return config;
@@ -56,30 +64,21 @@ api.interceptors.response.use(
   async (error) => {
     if (axios.isAxiosError(error) && error.response) {
       if (error.response.status === 401) {
-        // console.warn("Interceptor: Recebido 401. Deslogando...");
-        // if (typeof window !== 'undefined') {
-        //   const callbackUrl = `${window.location.origin}/login`;
-        //   await signOut({ callbackUrl, redirect: true });
-        // }
-        return Promise.reject(error);
+        if (typeof window !== 'undefined') {
+          const callbackUrl = `${window.location.origin}/login`;
+          await signOut({ callbackUrl, redirect: true });
+        }
       }
     }
     return Promise.reject(error);
   }
 );
 
-interface RequestParams {
-  [key: string]: any; // Escolher um tipo melhor
-}
+type RequestParams = Record<string, string | number | boolean | undefined | null>;
+type RequestData = Record<string, unknown> | FormData | unknown;
+type HttpMethod = "get" | "post" | "put" | "delete" | "patch";
 
-interface RequestData {
-  [key: string]: any; // Escolher um tipo melhor
-}
-
-type HttpMethod = "get" | "post" | "put" | "delete" | "patch" | "head" | "options";
-
-// Escolher um tipo melhor
-export const request = async <T = any>(
+export const request = async <T = unknown>(
   method: HttpMethod,
   url: string,
   data: RequestData = {},
@@ -108,27 +107,23 @@ export const request = async <T = any>(
   }
 };
 
-// Escolher um tipo melhor
-export const getMethod = async <T = any>(url: string, params: RequestParams = {}, headers?: Record<string, string>): Promise<T> => {
+// Helpers de métodos HTTP com tipagem genérica
+export const getMethod = async <T>(url: string, params: RequestParams = {}, headers?: Record<string, string>): Promise<T> => {
   return request<T>("get", url, {}, params, { headers });
 };
 
-// Escolher um tipo melhor
-export const postMethod = async <T = any, D extends RequestData = RequestData>(url: string, data: D = {} as D, headers?: Record<string, string>): Promise<T> => {
+export const postMethod = async <T, D = RequestData>(url: string, data: D = {} as D, headers?: Record<string, string>): Promise<T> => {
   return request<T>("post", url, data, {}, { headers });
 };
 
-// Escolher um tipo melhor
-export const putMethod = async <T = any, D extends RequestData = RequestData>(url: string, data: D = {} as D, headers?: Record<string, string>): Promise<T> => {
+export const putMethod = async <T, D = RequestData>(url: string, data: D = {} as D, headers?: Record<string, string>): Promise<T> => {
   return request<T>("put", url, data, {}, { headers });
 };
 
-// Escolher um tipo melhor
-export const deleteMethod = async <T = any>(url: string, headers?: Record<string, string>): Promise<T> => {
+export const deleteMethod = async <T>(url: string, headers?: Record<string, string>): Promise<T> => {
   return request<T>("delete", url, {}, {}, { headers });
 };
 
-// Escolher um tipo melhor
-export const patchMethod = async <T = any, D extends RequestData = RequestData>(url: string, data: D = {} as D, headers?: Record<string, string>): Promise<T> => {
+export const patchMethod = async <T, D = RequestData>(url: string, data: D = {} as D, headers?: Record<string, string>): Promise<T> => {
   return request<T>("patch", url, data, {}, { headers });
 };

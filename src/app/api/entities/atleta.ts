@@ -13,6 +13,7 @@ export interface Atleta {
 }
 
 export interface AtletaCreate {
+    id: string;
     nome: string;
     email: string;
     telefone: string;

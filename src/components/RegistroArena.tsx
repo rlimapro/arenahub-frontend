@@ -29,7 +29,7 @@ import { FileType, getBase64, uploadToImgur } from '@/context/functions/imgur';
 import { useCapsLock } from "@/context/hooks/use-caps-look";
 import CapsLock from "./Alerts/CapsLock";
 import { useTheme } from "@/context/ThemeProvider";
-import { MapaInterativoBusca } from "./Mapa/MapaInterativoBusca";
+import { AuthService } from "@/services/authService";
 
 const { Option } = Select;
 const { Text, Title } = Typography;
@@ -246,64 +246,78 @@ export const RegistroArena = ({ className }: { className?: string }) => {
     };
 
     const handleSubmit = async (values: any) => {
-
-        let urlParaSalvar = imageUrl;
-        if (selectedFile) {
-            const key = 'uploading-image';
-            message.loading({ content: 'Carregando...', key, duration: 0 });
-            urlParaSalvar = await uploadToImgur(selectedFile);
-            message.destroy(key);
-        }
-
-        const {
-            nome, email, telefone, senha, cpfProprietario, cnpj, descricao,
-            cep, estado, cidade, bairro, rua, numero, complemento, horasCancelarAgendamento,
-            latitude, longitude
-        } = values;
-
-        const payload: ArenaCreate = {
-            nome,
-            email,
-            telefone,
-            senha,
-            cpfProprietario,
-            cnpj: haveCnpj ? cnpj : null,
-            descricao,
-            urlFoto: urlParaSalvar ?? null,
-            horasCancelarAgendamento: horasCancelarAgendamento ?? 2,
-            endereco: {
-                cep: formatarCEP(cep),
-                estado,
-                cidade,
-                bairro,
-                rua,
-                numero,
-                complemento: complemento ?? null,
-                latitude: latitude ? parseFloat(latitude) : null,
-                longitude: longitude ? parseFloat(longitude) : null,
-            },
-        };
-
         try {
             setLoading(true);
 
-            if (values.senha !== values.confirmPassword) {
+            // Validação de senha
+            if (!AuthService.validatePasswordMatch(values.senha, values.confirmPassword)) {
                 message.error("As senhas não coincidem.", 5);
                 setLoading(false);
                 return;
             }
 
+            // Upload da imagem (se houver)
+            let urlParaSalvar = imageUrl;
+            if (selectedFile) {
+                const key = 'uploading-image';
+                message.loading({ content: 'Carregando imagem...', key, duration: 0 });
+                urlParaSalvar = await uploadToImgur(selectedFile);
+                message.destroy(key);
+            }
+
+            // Criar usuário no Firebase e sincronizar com Cloud Function
+            const authResult = await AuthService.createUserWithProfile({
+                email: values.email,
+                senha: values.senha,
+                nome: values.nome,
+                role: "ARENA"
+            });
+
+            // Preparar o payload para o Backend Java
+            const {
+                nome, email, telefone, senha, cpfProprietario, cnpj, descricao,
+                cep, estado, cidade, bairro, rua, numero, complemento, horasCancelarAgendamento,
+                latitude, longitude
+            } = values;
+
+            const payload: any = {
+                id: authResult.postgresUuid, 
+                nome,
+                email,
+                telefone,
+                senha,
+                cpfProprietario,
+                cnpj: haveCnpj ? cnpj : null,
+                descricao,
+                urlFoto: urlParaSalvar ?? null,
+                horasCancelarAgendamento: horasCancelarAgendamento ?? 2,
+                endereco: {
+                    cep: formatarCEP(cep),
+                    estado,
+                    cidade,
+                    bairro,
+                    rua,
+                    numero,
+                    complemento: complemento ?? null,
+                    latitude: latitude ? parseFloat(latitude) : null,
+                    longitude: longitude ? parseFloat(longitude) : null,
+                },
+            };
+
+            // Salvar no Postgres via API Java
             const response = await createArena(payload);
             setLoading(false);
 
             if (response) {
-                message.success("Conta criada com sucesso!", 5);
+                message.success("Arena criada com sucesso!", 5);
                 router.push(`/confirmar-email?email=${values.email}`);
             } else {
-                message.error("Erro ao criar conta. Tente novamente.", 5);
+                message.error("Erro ao registrar arena no servidor. Tente novamente.", 5);
             }
+
         } catch (error: any) {
             setLoading(false);
+            console.error("Erro no registro de arena:", error);
             message.error(error.message ?? "Erro ao criar conta. Tente novamente.", 5);
         }
     };
@@ -628,54 +642,6 @@ export const RegistroArena = ({ className }: { className?: string }) => {
                     className="flex-1"
                 >
                     <Input placeholder="Insira algo" />
-                </Form.Item>
-            </Flex>
-
-            <div className="my-6">
-                <Title level={5}>Localização no Mapa</Title>
-                <Text type="secondary">Após preencher o endereço, o mapa buscará a localização. Você pode arrastar o marcador para ajustar a posição exata.</Text>
-                <div className="mt-4">
-                    {process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ? (
-                        <MapaInterativoBusca
-                            apiKey={process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY}
-                            addressToSearch={fullAddress}
-                            onCoordinatesChange={handleCoordinatesChange}
-                        />
-                    ) : (
-                        <div style={{ margin: '16px 0' }}>
-                            <Alert
-                                message="Erro: Chave da API do Google Maps não encontrada."
-                                description="Por favor, contate o administrador do sistema para configurar a chave da API do Google Maps."
-                                type="error"
-                                showIcon
-                            />
-                        </div>
-                    )}
-                </div>
-            </div>
-
-            <Flex
-                vertical
-                className="md:!flex-row"
-                gap="middle">
-                <Form.Item label="Latitude"
-                    name="latitude"
-                    rules={[{ required: true, message: "As coordenadas são obrigatórias." }]}
-                >
-                    <Input
-                        placeholder="Selecione no mapa"
-                        disabled
-                    />
-                </Form.Item>
-                <Form.Item
-                    label="Longitude"
-                    name="longitude"
-                    rules={[{ required: true, message: "As coordenadas são obrigatórias." }]}
-                >
-                    <Input
-                        placeholder="Selecione no mapa"
-                        disabled
-                    />
                 </Form.Item>
             </Flex>
 
