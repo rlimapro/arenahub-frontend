@@ -10,6 +10,9 @@ import { ButtonPrimary } from "@/components/Buttons/ButtonPrimary";
 import { useCapsLock } from "@/context/hooks/use-caps-look";
 import CapsLock from "@/components/Alerts/CapsLock";
 import { useTheme } from "@/context/ThemeProvider";
+import { auth } from "@/config/firebase"; 
+import { signInWithEmailAndPassword } from "firebase/auth";
+import { signIn, getSession } from "next-auth/react";
 
 const LoginSkeleton = () => (
     <div className="px-4 sm:px-10 lg:px-40 flex-1 flex items-center justify-center animate-pulse">
@@ -75,14 +78,25 @@ export default function Login() {
     const handleSubmit = async (values: any) => {
         setLoading(true);
         try {
+            // 1. Autenticação direta com o Firebase SDK
+            const userCredential = await signInWithEmailAndPassword(
+                auth, 
+                values.email, 
+                values.password
+            );
+            
+            // 2. Obtemos o ID Token (JWT) assinado pelo Google
+            const idToken = await userCredential.user.getIdToken();
+
+            // 3. Enviamos o Token para o NextAuth
+            // Note que agora passamos 'idToken' em vez de 'password'
             const responseNextAuth = await signIn("credentials", {
-                email: values.email,
-                password: values.password,
+                idToken: idToken,
                 redirect: false,
             });
 
             if (responseNextAuth?.error) {
-                message.error(responseNextAuth.error);
+                message.error("Erro na autorização do sistema. Tente novamente.");
                 return;
             }
 
@@ -90,28 +104,31 @@ export default function Login() {
                 const session = await getSession();
                 let destination = "/arenas";
 
+                // Lógica de redirecionamento baseada na Role que o NextAuth 
+                // agora extrairá do token do Firebase
                 if (session?.user?.role === "ARENA") {
                     destination = "/dashboard";
                 } else if (callbackUrl) {
                     try {
                         const callbackPathname = new URL(callbackUrl, window.location.origin).pathname;
-
                         if (!authRoutes.includes(callbackPathname)) {
                             destination = callbackUrl;
                         }
                     } catch (e) {
-                        console.error("URL de callback inválida, usando destino padrão.", e);
+                        console.error("URL de callback inválida", e);
                     }
                 }
 
                 router.push(destination);
-
-            } else {
-                message.error("Ocorreu um erro inesperado. Por favor, tente novamente.");
             }
-        } catch (error) {
-            console.error("Falha no processo de login:", error);
-            message.error("Falha ao tentar fazer login. Verifique sua conexão.");
+        } catch (error: any) {
+            console.error("Falha no login Firebase:", error);
+            // Tratamento de erros específicos do Firebase
+            if (error.code === 'auth/invalid-credential') {
+                message.error("E-mail ou senha incorretos.");
+            } else {
+                message.error("Falha ao tentar fazer login. Verifique sua conexão.");
+            }
         } finally {
             setLoading(false);
         }

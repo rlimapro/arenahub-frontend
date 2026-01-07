@@ -31,6 +31,7 @@ export interface Arena {
 }
 
 export interface ArenaCreate {
+    id: string;
     nome: string;
     email: string;
     telefone: string;
@@ -71,6 +72,7 @@ export const getAllArenas = async (
 ): Promise<httpRequests.PaginatedResponse<Arena> | undefined> => {
     return httpRequests.getMethod<httpRequests.PaginatedResponse<Arena>>(
         `${URLS.ARENAS}`,
+        // @ts-ignore
         params,
     );
 };

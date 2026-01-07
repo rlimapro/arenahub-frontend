@@ -15,34 +15,44 @@ declare module "next-auth" {
     statusAssinatura?: StatusAssinatura;
     cpfCnpj?: string;
   }
+
+  interface Session {
+    user: User;
+  }
 }
 
 const handler = NextAuth({
   providers: [
     CredentialsProvider({
-      name: "Credentials",
+      name: "Firebase Credentials",
       credentials: {
-        email: { label: "email" },
-        password: { label: "Password", type: "password" },
+        idToken: { label: "Token", type: "text" },
       },
       async authorize(credentials) {
-        const apiUrl = `${process.env.NEXT_PUBLIC_API_URL}/usuarios/auth`;
+        if (!credentials?.idToken) return null;
+
+        const apiUrl = `${process.env.NEXT_PUBLIC_API_URL}/usuarios/me`;
 
         try {
-          const res = await axios.post(apiUrl, {
-            email: credentials?.email,
-            password: credentials?.password,
+          const res = await axios.get(apiUrl, {
+            headers: {
+              Authorization: `Bearer ${credentials.idToken}`,
+            },
           });
 
-          const user = res.data;
+          const userData = res.data;
 
-          if (user) {
-            return user;
-          } else {
-            return null;
+          if (userData) {
+            return {
+              ...userData,
+              id: userData.userId, 
+              accessToken: credentials.idToken,
+              expiresIn: userData.expiresIn || 3600, 
+            };
           }
+          return null;
         } catch (error: any) {
-          const errorMessage = error.response?.data?.message ?? error.message ?? "An unexpected error occurred.";
+          const errorMessage = error.response?.data?.message ?? error.message ?? "Erro na validação do perfil.";
           throw new Error(errorMessage);
         }
       },
@@ -65,23 +75,17 @@ const handler = NextAuth({
         return token;
       }
 
-      // Token expirado, limpando sessão.
       if (Date.now() / 1000 > (token.exp as number)) {
         return {};
       }
 
-      // Atualiza o token com os dados mais recentes da sessão
       if (trigger === "update" && session) {
-        const updatePayload = session;
-
-        token.name = updatePayload.name as string;
-        token.picture = updatePayload.picture as string;
-        token.statusAssinatura = updatePayload.statusAssinatura as StatusAssinatura;
-        token.cpfCnpj = updatePayload.cpfCnpj as string | undefined;
-
+        token.name = session.name ?? token.name;
+        token.picture = session.picture ?? token.picture;
+        token.statusAssinatura = session.statusAssinatura ?? token.statusAssinatura;
+        token.cpfCnpj = session.cpfCnpj ?? token.cpfCnpj;
         return token;
       }
-
 
       return token;
     },
