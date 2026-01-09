@@ -1,164 +1,125 @@
-# Alugai - Sistema de Agendamentos de Quadras Esportivas
+# ArenaHub - Frontend (Next.js)
 
-Bem-vindo ao **Alugai**, um projeto Next.js desenvolvido para agendamentos de quadras esportivas. Construído com `create-next-app`, este aplicativo utiliza tecnologias web modernas para oferecer uma experiência fluida aos usuários. Este README fornece instruções claras para clonar, configurar e executar o projeto localmente, além de detalhes para contribuir e implantar.
+Este repositório contém a camada de interface do projeto ArenaHub. A aplicação foi desenvolvida em Next.js e utiliza uma arquitetura de autenticação desacoplada, integrando-se ao Firebase Auth como Provedor de Identidade e ao Spring Boot como Resource Server.
 
-## Índice
-- [Pré-requisitos](#pré-requisitos)
-- [Primeiros Passos](#primeiros-passos)
-  - [Clonando o Repositório](#clonando-o-repositório)
-  - [Instalando Dependências](#instalando-dependências)
-  - [Executando o Servidor de Desenvolvimento](#executando-o-servidor-de-desenvolvimento)
-- [Estrutura do Projeto](#estrutura-do-projeto)
-- [Scripts Disponíveis](#scripts-disponíveis)
-- [Otimizações](#otimizações)
-- [Contribuindo](#contribuindo)
-- [Implantação](#implantação)
-- [Saiba Mais](#saiba-mais)
-- [Licença](#licença)
+## 🛠 Arquitetura de Integração
 
-## Pré-requisitos
+A integração do frontend com os serviços de backend e autenticação baseia-se em três pilares fundamentais:
 
-Certifique-se de ter instalado:
-- **Node.js**: Versão 18.x ou superior (LTS recomendado). [Baixar Node.js](https://nodejs.org/)
-- **Git**: Para clonar o repositório. [Baixar Git](https://git-scm.com/)
-- Um gerenciador de pacotes: `npm`, `yarn`, `pnpm` ou `bun`.
+- **Firebase SDK**: Identidade e emissão de tokens.
+- **NextAuth.js**: Gerenciamento de sessão e ponte entre instâncias.
+- **Axios Interceptors**: Comunicação segura e injetada com o backend Java.
 
-## Primeiros Passos
+## 🔐 Detalhamento da Implementação
 
-Siga estas etapas para configurar e executar o Alugai localmente.
+### 1. Inicialização do Provedor de Identidade (Firebase)
 
-### Clonando o Repositório
+O arquivo `src/config/firebase.ts` é responsável por instanciar o SDK do cliente. Ele estabelece a conexão direta com o Google Firebase para permitir que o usuário realize o login.
 
-1. Clone o repositório:
-   ```bash
-   git clone https://github.com/EngStrategy/alugai-frontend.git
-   ```
-2. Acesse o diretório do projeto:
-   ```bash
-   cd alugai-front
-   ```
+```typescript
+import { initializeApp, getApps } from "firebase/app";
+import { getAuth } from "firebase/auth";
 
-### Instalando Dependências
+const firebaseConfig = {
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+  // ... outras configurações
+};
 
-Instale as dependências com seu gerenciador de pacotes preferido:
+// Singleton para evitar múltiplas inicializações em instâncias de Fast Refresh do Next.js
+const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
 
-- Com `npm`:
-  ```bash
-  npm install
-  ```
-- Com `yarn`:
-  ```bash
-  yarn install
-  ```
-- Com `pnpm`:
-  ```bash
-  pnpm install
-  ```
-- Com `bun`:
-  ```bash
-  bun install
-  ```
+export const auth = getAuth(app);
+```
 
-### Executando o Servidor de Desenvolvimento
+### 2. O "Handshake" de Autenticação (NextAuth + Spring Boot)
 
-Inicie o servidor de desenvolvimento:
+Diferente de uma aplicação monolítica, o login aqui ocorre em duas etapas no arquivo `src/app/api/auth/[...nextauth]/route.ts`:
 
-- Com `npm`:
-  ```bash
-  npm run dev
-  ```
-- Com `yarn`:
-  ```bash
-  yarn dev
-  ```
-- Com `pnpm`:
-  ```bash
-  pnpm dev
-  ```
-- Com `bun`:
-  ```bash
-  bun dev
-  ```
+1. O frontend recebe um `idToken` do Firebase.
+2. Esse token é enviado para o endpoint `/usuarios/me` do backend Spring Boot.
+3. O backend valida o token com o Firebase Admin SDK e retorna os dados de perfil (como a role ATLETA/ARENA e o userId do Postgres).
 
-Acesse [http://localhost:3000](http://localhost:3000) no seu navegador para ver o Alugai. O aplicativo atualiza automaticamente conforme você edita o código.
+```typescript
+// Trecho do authorize no NextAuth
+async authorize(credentials) {
+  if (!credentials?.idToken) return null;
 
-## Estrutura do Projeto
+  const apiUrl = `${process.env.NEXT_PUBLIC_API_URL}/usuarios/me`;
 
-Arquivos e diretórios principais:
+  try {
+    const res = await axios.get(apiUrl, {
+      headers: {
+        // O token do Firebase é passado como Bearer para o Spring Boot validar
+        Authorization: `Bearer ${credentials.idToken}`,
+      },
+    });
 
-- `app/`: Código principal do aplicativo usando o App Router do Next.js.
-  - `page.tsx`: Página inicial do sistema.
-  - `layout.tsx`: Layout raiz do aplicativo.
-- `public/`: Ativos estáticos (imagens, fontes, etc.).
-- `components/`: Componentes React reutilizáveis para a interface.
-- `styles/`: Arquivos de CSS ou estilos.
-- `next.config.js`: Configuração do Next.js.
-- `package.json`: Dependências e scripts do projeto.
+    const userData = res.data;
 
-## Scripts Disponíveis
+    if (userData) {
+      return {
+        ...userData,
+        id: userData.userId,
+        accessToken: credentials.idToken, // Armazena o token para uso em chamadas futuras
+      };
+    }
 
-No diretório do projeto, você pode executar:
+    return null;
+  } catch (error) {
+    throw new Error("Erro na validação do perfil.");
+  }
+}
+```
 
-- `dev`: Inicia o servidor de desenvolvimento.
-- `build`: Compila o aplicativo para produção.
-  ```bash
-  npm run build
-  ```
-- `start`: Executa o servidor de produção.
-  ```bash
-  npm run start
-  ```
-- `lint`: Verifica a qualidade do código.
-  ```bash
-  npm run lint
-  ```
+### 3. Comunicação Segura com Interceptors (Axios)
 
-## Otimizações
+Para que não seja necessário anexar manualmente o token em cada chamada, por exemplo, para buscar quadras, agendar horários, etc, implementamos um interceptor em `src/app/api/commom/api_requests.ts`.
 
-O Alugai inclui:
-- **Fontes**: Otimizadas com [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) usando [Geist](https://vercel.com/font).
-- **App Router**: Melhora roteamento e desempenho.
-- **TypeScript**: Garante segurança de tipos e melhor experiência de desenvolvimento.
+#### Injeção Automática de Token e Auto-Refresh
 
-## Contribuindo
+O grande diferencial aqui é o uso do `auth.currentUser.getIdToken()`. Como o token do Firebase expira a cada 1 hora, o SDK do Firebase verifica se o token está expirado e realiza o refresh silencioso automaticamente antes de enviar a requisição ao backend Java.
 
-Contribuições são bem-vindas! Para contribuir:
+```typescript
+api.interceptors.request.use(async (config) => {
+  let token: string | null | undefined = null;
 
-1. Faça um fork do repositório.
-2. Crie uma branch:
-   ```bash
-   git checkout -b funcionalidade/sua-funcionalidade
-   ```
-3. Faça suas alterações e commit:
-   ```bash
-   git commit -m "Adiciona sua funcionalidade"
-   ```
-4. Envie para sua branch:
-   ```bash
-   git push origin funcionalidade/sua-funcionalidade
-   ```
-5. Abra um Pull Request no GitHub.
+  // Tenta obter o token direto do SDK do Firebase (garante renovação automática)
+  if (auth.currentUser) {
+    token = await auth.currentUser.getIdToken();
+  } else {
+    // Fallback para a sessão do NextAuth caso o SDK ainda não tenha carregado o usuário
+    const session = await getSession();
+    token = session?.user?.accessToken;
+  }
 
-Certifique-se de que seu código segue os padrões do projeto e inclui testes.
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
 
-## Implantação
+  return config;
+});
+```
 
-A maneira mais fácil de implantar o Alugai é com o [Vercel](https://vercel.com/):
+#### Tratamento Global de Erros (401 Unauthorized)
 
-1. Envie o código para um repositório no GitHub.
-2. Importe o repositório no [Vercel Dashboard](https://vercel.com/new).
-3. Configure as opções, se necessário.
-4. Implante o aplicativo.
+Caso o usuário perca o acesso ou o token seja revogado, o interceptor de resposta captura o erro 401 e força um logout limpo no sistema, garantindo a segurança da aplicação.
 
-Consulte a [documentação de implantação do Next.js](https://nextjs.org/docs/app/building-your-application/deploying) para outras opções (Netlify, AWS, etc.).
+```typescript
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    if (axios.isAxiosError(error) && error.response?.status === 401) {
+      // Redireciona para o login e limpa cookies de sessão
+      const callbackUrl = `${window.location.origin}/login`;
+      await signOut({ callbackUrl, redirect: true });
+    }
+    return Promise.reject(error);
+  }
+);
+```
 
-## Saiba Mais
+## 🚀 Fluxo de Dados Resumido
 
-Aprofunde-se no Next.js com estes recursos:
-- [Documentação do Next.js](https://nextjs.org/docs)
-- [Aprenda Next.js](https://nextjs.org/learn)
-- [Repositório do Next.js no GitHub](https://github.com/vercel/next.js)
-
-## Licença
-
-Este projeto está licenciado sob a [Licença MIT](LICENSE).
+1. **Login**: O usuário insere credenciais no LoginComponent → Firebase retorna idToken.
+2. **Sessão**: `signIn("credentials", { idToken })` é chamado → NextAuth valida com o Backend Java → Sessão persistida em Cookie Seguro.
+3. **Consumo de API**: O componente chama `getMethod("/quadras")` → Interceptor injeta o idToken atualizado → Backend autoriza via FirebaseAdminSDK → Dados retornados.
